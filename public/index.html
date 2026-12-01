@@ -41,7 +41,7 @@
       <label for="document">Invoice document text</label>
       <textarea id="document" placeholder="Paste invoice text here…" maxlength="100000"></textarea>
       <div class="controls">
-        <div><label for="mode">Extraction mode</label><select id="mode"><option value="demo">Demo rules (no API key)</option><option value="gemini">Gemini (requires server key)</option></select></div>
+        <div><label for="mode">Extraction mode</label><select id="mode"><option value="demo">Demo rules (no API key)</option><option id="gemini-mode" value="gemini" disabled>Gemini (not enabled)</option></select></div>
         <button id="run" type="button">Run invoice review</button>
       </div>
       <div id="error" class="error" hidden role="alert"></div>
@@ -91,6 +91,9 @@ let sampleIndex = 0;
 const $ = id => document.getElementById(id);
 function showSample() { $('sample-title').textContent = `SAMPLE 0${sampleIndex + 1}`; $('sample-text').textContent = samples[sampleIndex]; }
 showSample();
+fetch('/api/audit').then(response => response.json()).then(data => {
+  if (data.gemini_enabled) { $('gemini-mode').disabled = false; $('gemini-mode').textContent = 'Gemini'; }
+}).catch(() => {});
 $('cycle').addEventListener('click', () => { sampleIndex = (sampleIndex + 1) % samples.length; showSample(); });
 $('copy').addEventListener('click', () => { $('document').value = samples[sampleIndex]; $('document').focus(); });
 $('run').addEventListener('click', async () => {

@@ -1,7 +1,9 @@
 import unittest
 import tempfile
 import json
+import os
 from pathlib import Path
+from unittest.mock import patch
 
 from invoice_intelligence.analysis import run_pipeline, validate_invoice, json_to_csv
 from invoice_intelligence.evaluation import evaluate, load_dataset
@@ -61,6 +63,12 @@ class PipelineTests(unittest.TestCase):
         status, second = process_payload({"document_text": document, "mode": "demo", "known_invoices": [first["invoice"]]})
         self.assertEqual(status, 200)
         self.assertIn("duplicate_invoice", {flag["code"] for flag in second["flags"]})
+
+    def test_public_gemini_is_opt_in(self):
+        with patch.dict(os.environ, {}, clear=True):
+            status, response = process_payload({"document_text": "test invoice", "mode": "gemini"})
+        self.assertEqual(status, 503)
+        self.assertIn("disabled", response["error"])
 
 
 if __name__ == "__main__":

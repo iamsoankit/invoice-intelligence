@@ -27,7 +27,7 @@ Validation rules are review aids, not payment authorization. Duplicate history i
 
 ### Vercel
 
-Connect this GitHub repository to a Vercel project with the repository root as the project root. Vercel serves `public/index.html` as the static interface and builds `api/audit.py` as a Python Function. Set `GOOGLE_API_KEY` in the Vercel project environment variables to enable Gemini mode; optionally set `GEMINI_MODEL` and `KNOWN_VENDORS`. No model key is required for demo mode. `.python-version` selects Python 3.12, and `vercel.json` sets the API maximum duration to 60 seconds.
+Connect this GitHub repository to a Vercel project with the repository root as the project root. Vercel serves `public/index.html` as the static interface and builds `api/audit.py` as a Python Function. Gemini is disabled by default. To enable public Gemini requests, explicitly set `ENABLE_PUBLIC_GEMINI=true` and `GOOGLE_API_KEY` in Vercel project environment variables; optionally set `GEMINI_MODEL` and `KNOWN_VENDORS`. Because the endpoint is public and does not have a durable per-user rate limiter, only enable this when the provider key has suitable usage limits. No model key is required for demo mode. `.python-version` selects Python 3.12, and `vercel.json` sets the API maximum duration to 60 seconds.
 
 ### Local Streamlit interface
 

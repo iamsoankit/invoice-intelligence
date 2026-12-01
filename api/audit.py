@@ -13,6 +13,10 @@ from invoice_intelligence.providers import GeminiProvider
 MAX_BODY_BYTES = 100_000
 
 
+def gemini_enabled() -> bool:
+    return os.getenv("ENABLE_PUBLIC_GEMINI", "false").strip().lower() in {"1", "true", "yes"} and bool(os.getenv("GOOGLE_API_KEY"))
+
+
 def process_payload(payload: Any) -> tuple[int, dict[str, Any]]:
     if not isinstance(payload, dict):
         return 400, {"error": "Request body must be a JSON object."}
@@ -22,6 +26,8 @@ def process_payload(payload: Any) -> tuple[int, dict[str, Any]]:
     mode = payload.get("mode", "demo")
     if mode not in {"demo", "gemini"}:
         return 400, {"error": "Mode must be demo or gemini."}
+    if mode == "gemini" and not gemini_enabled():
+        return 503, {"error": "Gemini mode is disabled or not configured for this deployment."}
     prior = payload.get("known_invoices", [])
     if not isinstance(prior, list):
         prior = []
@@ -57,7 +63,7 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        self._send_json(200, {"status": "ok", "service": "invoice-intelligence-api"})
+        self._send_json(200, {"status": "ok", "service": "invoice-intelligence-api", "gemini_enabled": gemini_enabled()})
 
     def do_POST(self) -> None:
         try:
