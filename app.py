@@ -1,7 +1,14 @@
 import os
 import json
+import sys
+from pathlib import Path
 import streamlit as st
 from dotenv import load_dotenv
+
+PROJECT_ROOT = str(Path(__file__).resolve().parent)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
 from invoice_intelligence.analysis import json_to_csv, run_pipeline
 from invoice_intelligence.providers import GeminiProvider
 from invoice_intelligence.demo import demo_extract
