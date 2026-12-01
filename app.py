@@ -1,23 +1,20 @@
 import os
-import time
 import json
 import streamlit as st
-from google import genai
-from google.genai.errors import ClientError
 from dotenv import load_dotenv
-from invoice_intelligence.analysis import extract_risk_tier, json_to_csv
+from invoice_intelligence.analysis import json_to_csv, run_pipeline
+from invoice_intelligence.providers import GeminiProvider
+from invoice_intelligence.demo import demo_extract
 
 load_dotenv()
-
-# Safely initialize client only if key exists
-api_key = os.environ.get("GOOGLE_API_KEY", "")
-client = genai.Client(api_key=api_key) if api_key else None
 
 st.set_page_config(page_title="Procurement AI", page_icon="⚡", layout="wide")
 
 # --- Manage State for Test Data Cycling ---
 if 'test_idx' not in st.session_state:
     st.session_state.test_idx = 0
+if 'audit_history' not in st.session_state:
+    st.session_state.audit_history = []
 
 test_invoices = [
     """=== INVOICE DOCUMENT ===
@@ -192,18 +189,20 @@ with st.sidebar:
         • <b>Frontend:</b> Streamlit & CSS<br>
         • <b>Backend:</b> Python<br>
         • <b>AI Core:</b> Google GenAI SDK<br>
-        • <b>Model:</b> Gemini 3.6 Flash<br>
-        • <b>Paradigm:</b> Multi-Agent System<br>
+        • <b>Models:</b> Gemini or Ollama/Qwen<br>
+        • <b>Workflow:</b> Extract → Validate → Explain<br>
     </div>
     """, unsafe_allow_html=True)
 
     st.markdown("""
     <div class="sidebar-section">
         <div class="brutal-header bg-pink">📖 HOW IT WORKS</div>
-        <b>1. EXTRACTOR NODE</b><br>
-        Parses raw text into strict JSON schema.<br><br>
-        <b>2. AUDITOR NODE</b><br>
-        Scores risk tiers (Critical/Moderate/Secure) & flags compliance gaps.
+        <b>1. EXTRACT</b><br>
+        Parses raw text into invoice JSON.<br><br>
+        <b>2. VALIDATE</b><br>
+        Checks totals, dates, duplicates, and vendor allowlist.<br><br>
+        <b>3. EXPLAIN</b><br>
+        Shows flags, evidence, risk tier, and structured step timings.
     </div>
     """, unsafe_allow_html=True)
 
@@ -214,12 +213,12 @@ st.markdown("""
         PROCUREMENT AUDIT ENGINE
     </div>
     <div style="background-color: #ccff00; color: #000000; font-weight: 900; padding: 8px 14px; border: 3px solid #000000; box-shadow: 4px 4px 0px #000000; font-size: 0.95rem;">
-        ● MULTI-AGENT ACTIVE
+        ● 3-STAGE PIPELINE
     </div>
 </div>
 """, unsafe_allow_html=True)
 
-st.markdown("<p style='font-size: 1.1rem; max-width: 900px; margin-bottom: 25px; background-color: #ffffff; padding: 12px 15px; border: 3px solid #000; box-shadow: 4px 4px 0px #000; color: #000000 !important;'>Drop an unstructured vendor contract or invoice below. The multi-agent pipeline extracts data, scores risk tiers, and flags compliance anomalies.</p>", unsafe_allow_html=True)
+st.markdown("<p style='font-size: 1.1rem; max-width: 900px; margin-bottom: 25px; background-color: #ffffff; padding: 12px 15px; border: 3px solid #000; box-shadow: 4px 4px 0px #000; color: #000000 !important;'>Paste an invoice below. The pipeline extracts fields, validates totals and vendor risk, then explains each triggered flag.</p>", unsafe_allow_html=True)
 
 col1, col2 = st.columns([1.5, 1])
 
@@ -245,81 +244,26 @@ with col2:
 # --- Execution Logic ---
 if analyze_clicked and invoice_text.strip():
     st.markdown("<hr>", unsafe_allow_html=True)
-    
-    if demo_mode:
-        # --- DEMO / MOCK MODE (Zero API Usage) ---
-        with st.spinner("RUNNING MOCK MULTI-AGENT PIPELINE (DEMO MODE)..."):
-            time.sleep(0.6)
-            
-            # Generate smart mock responses based on input text
-            if "Global Logistics" in invoice_text or "routing number" in invoice_text.lower():
-                risk_tier = "CRITICAL"
-                audit_text = "[CRITICAL]\n- HIGH FRAUD RISK: Unverified request to change wire routing instructions via text message.\n- Action Required: Validate bank account change via phone callback with official vendor on file.\n- Compliance Violation: Segregation of duties breach."
-                extracted_json = json.dumps({
-                    "vendor_name": "Global Logistics Inc.",
-                    "invoice_date": "August 15, 2026",
-                    "total_due_usd": 145000.00,
-                    "payment_terms": "Net 15",
-                    "flagged_anomalies": ["Routing number change via SMS", "High-value disbursement"]
-                }, indent=2)
-            elif "TechSphere" in invoice_text or "offshore" in invoice_text.lower():
-                risk_tier = "CRITICAL"
-                audit_text = "[CRITICAL]\n- AML / COMPLIANCE WARNING: Remittance address points to an unverified offshore account (#4492).\n- Action Required: Freeze payment pending KYC verification and tax compliance clearance."
-                extracted_json = json.dumps({
-                    "vendor_name": "TechSphere Solutions",
-                    "invoice_id": "TS-881",
-                    "billed_to": "ACME Corp",
-                    "amount_due_usd": 125500.00,
-                    "payment_terms": "Due on Receipt",
-                    "remittance_account": "Offshore #4492"
-                }, indent=2)
-            else:
-                risk_tier = "MODERATE"
-                audit_text = "[MODERATE]\n- TAX COMPLIANCE GAP: Corporate Tax ID (W-9) is currently missing.\n- Net 90 payment terms exceed standard corporate policy limits (Net 30 max)."
-                extracted_json = json.dumps({
-                    "vendor_name": "Apex Marketing LLC",
-                    "invoice_date": "August 10, 2026",
-                    "total_due_usd": 45000.00,
-                    "payment_terms": "Net 90",
-                    "tax_id_status": "Pending W-9 submission"
-                }, indent=2)
-                
-        formatted_audit_html = audit_text.replace('\n', '<br>')
-        
-    else:
-        # --- LIVE API MODE ---
-        try:
-            with st.spinner("EXECUTING LIVE MULTI-AGENT PIPELINE..."):
-                extractor_prompt = f"Extract Vendor Name, Total Amount, Date, Terms, and Important Notes. Output ONLY a valid JSON object. Text: {invoice_text}"
-                extracted_response = client.models.generate_content(model='gemini-3.6-flash', contents=extractor_prompt)
-                extracted_json = extracted_response.text.strip()
-                time.sleep(0.5) 
-                
-                analyst_prompt = f"""
-                Review this JSON. First line MUST be exactly one of these tags: [CRITICAL], [MODERATE], or [SECURE]. 
-                Followed by short bullet points detailing financial risks or compliance status.
-                JSON Data: {extracted_json}
-                """
-                raw_analysis_response = client.models.generate_content(model='gemini-3.6-flash', contents=analyst_prompt)
-                raw_analysis = raw_analysis_response.text.strip()
-                
-                risk_tier = extract_risk_tier(raw_analysis)
-                audit_text = raw_analysis
 
-                for tier in ("CRITICAL", "SECURE", "MODERATE"):
-                    audit_text = audit_text.replace(f"[{tier}]", "").strip()
-
-            formatted_audit_html = audit_text.replace('\n', '<br>')
-            
-        except ClientError as e:
-            if e.code == 429:
-                st.error("🚨 **API Rate Limit Exceeded (429)**: Free tier limit reached. Switch **ENABLE DEMO MODE** on in the sidebar to continue testing instantly without limits!")
+    try:
+        with st.spinner("RUNNING EXTRACT → VALIDATE → EXPLAIN..."):
+            if demo_mode:
+                extractor = demo_extract
+                provider_name = "local demo rules"
             else:
-                st.error(f"🚨 **API Error ({e.code})**: {e.message}")
-            st.stop()
-        except Exception as ex:
-            st.error(f"🚨 **An unexpected error occurred:** {str(ex)}")
-            st.stop()
+                provider = GeminiProvider()
+                extractor = provider.extract
+                provider_name = provider.model
+            vendor_list = {name.strip() for name in os.getenv("KNOWN_VENDORS", "").split(",") if name.strip()} or None
+            result = run_pipeline(invoice_text, extractor, known_invoices=st.session_state.audit_history, known_vendors=vendor_list)
+            st.session_state.audit_history.append(result.invoice)
+        risk_tier = result.risk_tier
+        extracted_json = json.dumps(result.invoice, indent=2)
+        audit_text = "\n".join(result.explanations)
+        formatted_audit_html = audit_text.replace("\n", "<br>")
+    except Exception as ex:
+        st.error(f"Pipeline could not complete: {ex}")
+        st.stop()
 
     # --- Render Results ---
     res1, res2 = st.columns(2)
@@ -338,14 +282,17 @@ if analyze_clicked and invoice_text.strip():
             </div>
         </div>
         """, unsafe_allow_html=True)
+
+    with st.expander("PIPELINE STEP LOGS (STRUCTURED JSON)"):
+        st.json(result.to_dict()["steps"])
+    with st.expander("RISK FLAGS AND EVIDENCE"):
+        st.json([{"code": flag.code, "severity": flag.severity, "message": flag.message, "evidence": flag.evidence}
+                 for flag in result.flags])
+    st.caption(f"Extraction provider: {provider_name}. Validation and explanations are deterministic local checks.")
         
     with res2:
-        st.markdown(f"""
-        <div class="brutal-card">
-            <div class="brutal-header bg-cyan">📦 JSON PAYLOAD</div>
-            <pre style="background:#f4f1ea; color:#000000 !important; font-weight:bold; border: 3px solid #000; padding: 15px; margin-bottom: 15px;"><code>{extracted_json}</code></pre>
-        </div>
-        """, unsafe_allow_html=True)
+        st.subheader("📦 JSON PAYLOAD")
+        st.json(json.loads(extracted_json))
         
         # Add Export Download Buttons below JSON card
         try:

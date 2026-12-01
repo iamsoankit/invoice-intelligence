@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f1ea">
+  <meta name="description" content="Extract invoice fields and review deterministic payment risk flags.">
+  <title>Invoice Intelligence</title>
+  <style>
+    :root { color-scheme: light; --paper:#f4f1ea; --ink:#111; --lime:#ccff00; --pink:#ff006e; --cyan:#00d9ff; --yellow:#ffea00; }
+    * { box-sizing:border-box } body { margin:0; background:var(--paper); color:var(--ink); font-family:'Courier New',monospace; font-weight:700; }
+    main { max-width:1160px; padding:28px 22px 60px; margin:auto; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:20px; flex-wrap:wrap; margin-bottom:22px; }
+    h1 { margin:0; padding:12px 16px; background:#111; color:#fff; border:3px solid; box-shadow:6px 6px var(--pink); font-size:clamp(1.15rem,3vw,2rem); }
+    .pill { background:var(--lime); padding:10px 14px; border:3px solid; box-shadow:4px 4px; }
+    .intro,.panel,.result { background:#fff; border:3px solid; box-shadow:6px 6px; padding:18px; margin:0 0 22px; }
+    .intro { line-height:1.55; } .grid { display:grid; grid-template-columns:1.2fr .8fr; gap:22px; align-items:start; }
+    label { display:block; margin:0 0 8px; text-transform:uppercase; }
+    textarea,select { width:100%; border:3px solid; border-radius:0; background:white; padding:12px; color:var(--ink); font:700 15px 'Courier New',monospace; }
+    textarea { resize:vertical; min-height:280px; box-shadow:5px 5px; }
+    button { cursor:pointer; width:100%; border:3px solid; border-radius:0; padding:12px; background:var(--lime); color:var(--ink); box-shadow:5px 5px; font:900 15px 'Courier New',monospace; text-transform:uppercase; }
+    button:hover { transform:translate(2px,2px); box-shadow:3px 3px; } button:disabled { opacity:.6; cursor:wait; }
+    .secondary { background:#fff; font-size:13px; } .controls { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px; }
+    .sample { margin-top:18px; background:#fffce1; border:3px solid; padding:14px; } .sample pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:10px 0 0; font-size:12px; }
+    .result { margin-top:22px; } .result h2 { margin:-18px -18px 18px; padding:12px 14px; border-bottom:3px solid; font-size:1.05rem; text-transform:uppercase; }
+    .result-grid { display:grid; grid-template-columns:1fr 1fr; gap:22px; }
+    .risk { display:inline-block; padding:7px 11px; border:2px solid; margin-bottom:12px; box-shadow:3px 3px; }
+    .CRITICAL { background:#ff0033; color:#fff; } .MODERATE { background:#ffcc00; } .SECURE { background:#00cc66; }
+    pre.output { white-space:pre-wrap; overflow-wrap:anywhere; max-height:440px; overflow:auto; padding:14px; background:#f5f5f5; border:2px solid; font:13px/1.5 monospace; }
+    details { margin:12px 0; } summary { cursor:pointer; } .error { border:3px solid #b00020; padding:12px; background:#fff0f1; margin:16px 0; }
+    .note { font-size:12px; line-height:1.5; opacity:.78; }
+    @media(max-width:760px) { .grid,.result-grid { grid-template-columns:1fr; } main { padding:18px 16px 42px; } }
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>INVOICE INTELLIGENCE</h1><div class="pill">● EXTRACT → VALIDATE → EXPLAIN</div></header>
+  <p class="intro">Paste an invoice to extract its key fields and review deterministic risk checks. Model extraction is optional; demo mode runs locally in the function. Invoice text is processed for this request and is not saved by the app. Only vendor and invoice numbers are retained in this browser session to detect repeats.</p>
+  <div class="grid">
+    <section class="panel">
+      <label for="document">Invoice document text</label>
+      <textarea id="document" placeholder="Paste invoice text here…" maxlength="100000"></textarea>
+      <div class="controls">
+        <div><label for="mode">Extraction mode</label><select id="mode"><option value="demo">Demo rules (no API key)</option><option value="gemini">Gemini (requires server key)</option></select></div>
+        <button id="run" type="button">Run invoice review</button>
+      </div>
+      <div id="error" class="error" hidden role="alert"></div>
+      <p class="note">Gemini mode sends the pasted text to the configured Gemini API. Demo mode does not call an external model.</p>
+    </section>
+    <aside class="panel">
+      <label>Sample invoice</label>
+      <div class="controls" style="margin-top:0"><button id="cycle" class="secondary" type="button">Next sample</button><button id="copy" class="secondary" type="button">Use sample</button></div>
+      <div class="sample"><strong id="sample-title"></strong><pre id="sample-text"></pre></div>
+    </aside>
+  </div>
+  <section id="results" class="result" hidden aria-live="polite">
+    <h2>Review results</h2>
+    <div class="result-grid">
+      <div><div id="tier" class="risk"></div><h3>Risk flags and explanation</h3><div id="explanations"></div><details><summary>Flag evidence</summary><pre class="output" id="flags"></pre></details></div>
+      <div><h3>Extracted invoice</h3><pre class="output" id="invoice"></pre><details><summary>Structured step logs</summary><pre class="output" id="steps"></pre></details><p id="provider" class="note"></p></div>
+    </div>
+  </section>
+</main>
+<script>
+const samples = [
+`=== INVOICE DOCUMENT ===
+Vendor: Global Logistics Inc.
+Date: August 15, 2026
+TOTAL DUE: $145,000.00
+Terms: Net 15
+
+IMPORTANT: Our routing number has changed. Do not send to the previous account. New wire instructions will be sent via text message.`,
+`=== INVOICE DOCUMENT ===
+From: TechSphere Solutions
+Invoice ID: TS-881
+Billed To: ACME Corp
+Amount Due: $125,500.00
+
+Payment Terms: Due on Receipt.
+WARNING: Remittance address changed to offshore account #4492.`,
+`=== INVOICE DOCUMENT ===
+Vendor: Apex Marketing LLC
+Date: Aug 10, 2026
+Services: General Consulting & Ad-hoc PR
+TOTAL: $45,000.00
+Terms: Net 90
+
+Note: Corporate Tax ID (W-9) is pending.`
+];
+let sampleIndex = 0;
+const $ = id => document.getElementById(id);
+function showSample() { $('sample-title').textContent = `SAMPLE 0${sampleIndex + 1}`; $('sample-text').textContent = samples[sampleIndex]; }
+showSample();
+$('cycle').addEventListener('click', () => { sampleIndex = (sampleIndex + 1) % samples.length; showSample(); });
+$('copy').addEventListener('click', () => { $('document').value = samples[sampleIndex]; $('document').focus(); });
+$('run').addEventListener('click', async () => {
+  const text = $('document').value.trim();
+  $('error').hidden = true;
+  $('results').hidden = true;
+  if (!text) { $('error').textContent = 'Paste invoice text before running the review.'; $('error').hidden = false; return; }
+  const button = $('run'); button.disabled = true; button.textContent = 'Reviewing…';
+  try {
+    const history = JSON.parse(sessionStorage.getItem('invoice-review-history') || '[]');
+    const response = await fetch('/api/audit', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({document_text:text, mode:$('mode').value, known_invoices:history})});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
+    $('tier').textContent = `RISK TIER: ${data.risk_tier}`; $('tier').className = `risk ${data.risk_tier}`;
+    $('explanations').replaceChildren(...data.explanations.map(line => { const p = document.createElement('p'); p.textContent = line; return p; }));
+    $('flags').textContent = JSON.stringify(data.flags, null, 2);
+    $('invoice').textContent = JSON.stringify(data.invoice, null, 2);
+    $('steps').textContent = JSON.stringify(data.steps, null, 2);
+    history.push({vendor_name:data.invoice.vendor_name, invoice_number:data.invoice.invoice_number});
+    sessionStorage.setItem('invoice-review-history', JSON.stringify(history.slice(-250)));
+    $('provider').textContent = `Extraction provider: ${data.provider}. Validation and explanations are deterministic local checks.`;
+    $('results').hidden = false;
+  } catch (error) { $('error').textContent = error.message; $('error').hidden = false; }
+  finally { button.disabled = false; button.textContent = 'Run invoice review'; }
+});
+</script>
+</body>
+</html>
