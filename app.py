@@ -1,6 +1,9 @@
 import html
 import json
+import os
 import re
+import sys
+from pathlib import Path
 
 import altair as alt
 import pandas as pd
@@ -8,12 +11,17 @@ import streamlit as st
 from dotenv import load_dotenv
 from google.genai.errors import ClientError
 
-from invoice_intelligence import config
-from invoice_intelligence.analysis import json_to_csv
-from invoice_intelligence.evaluation import load_dataset, score_case, summarize
-from invoice_intelligence.pipeline import InvoicePipeline
-from invoice_intelligence.portfolio import portfolio_rows, portfolio_summary
-from invoice_intelligence.schemas import PipelineResult
+# Hosted Streamlit runners don't always put the app directory on sys.path.
+PROJECT_ROOT = str(Path(__file__).resolve().parent)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from invoice_intelligence import config  # noqa: E402
+from invoice_intelligence.analysis import json_to_csv, validate_invoice  # noqa: E402
+from invoice_intelligence.evaluation import load_labeled_cases, score_case, summarize  # noqa: E402
+from invoice_intelligence.pipeline import InvoicePipeline  # noqa: E402
+from invoice_intelligence.portfolio import portfolio_rows, portfolio_summary  # noqa: E402
+from invoice_intelligence.schemas import PipelineResult  # noqa: E402
 
 load_dotenv()
 st.set_page_config(page_title="Invoice Intelligence", page_icon="⚡", layout="wide")
@@ -60,7 +68,7 @@ def html_block(markup: str) -> None:
     st.markdown(re.sub(r"\n\s+", "\n", markup.strip()), unsafe_allow_html=True)
 
 
-SAMPLES = load_dataset()
+SAMPLES = load_labeled_cases()
 SAMPLE_LABELS = {s["id"]: s["id"].replace("-", " ").upper() for s in SAMPLES}
 st.markdown(f"<style>{(config.PACKAGE_DIR / 'ui' / 'theme.css').read_text()}</style>", unsafe_allow_html=True)
 client = get_client()
@@ -119,6 +127,17 @@ def load_sample():
     st.session_state.invoice_text = sample["document"]
 
 
+def known_vendors() -> set[str] | None:
+    return {name.strip() for name in os.getenv("KNOWN_VENDORS", "").split(",") if name.strip()} or None
+
+
+def ledger_fields(result: PipelineResult) -> dict:
+    """Map the audit extraction onto the field names used by analysis.validate_invoice."""
+    e = result.extraction
+    return {"vendor_name": e.vendor_name, "invoice_number": e.invoice_id, "invoice_date": e.invoice_date,
+            "currency": e.currency, "total": e.total_amount, "payment_terms": e.payment_terms}
+
+
 def render_result(result: PipelineResult) -> None:
     audit = result.audit
     tier = audit.risk_tier.value
@@ -147,8 +166,21 @@ def render_result(result: PipelineResult) -> None:
         <div class="label">{result.mode.upper()} MODE</div></div>""")
 
     st.write("")
-    t_find, t_json, t_rag, t_trace = st.tabs(
-        ["🚩 FINDINGS", "📦 EXTRACTED JSON", "📚 RETRIEVED POLICIES", "🧭 PIPELINE TRACE"])
+    t_find, t_ledger, t_json, t_rag, t_trace = st.tabs(
+        ["🚩 FINDINGS", "🧾 LEDGER CHECKS", "📦 EXTRACTED JSON", "📚 RETRIEVED POLICIES", "🧭 PIPELINE TRACE"])
+
+    with t_ledger:
+        st.caption("Deterministic checks against this session's audit history and the optional KNOWN_VENDORS "
+                   "allowlist: totals, ISO dates, duplicate vendor + invoice number, unknown vendors.")
+        flags = st.session_state.get("ledger_flags", [])
+        if not flags:
+            html_block('<div class="finding sev-LOW"><div class="head">✅ No ledger issues</div></div>')
+        for flag in flags:
+            sev = {"high": "HIGH", "medium": "MEDIUM"}.get(flag.severity, "LOW")
+            evidence = ", ".join(f"{k}={v}" for k, v in flag.evidence.items()) or "—"
+            html_block(f"""<div class="finding sev-{sev}"><div class="head"><span>{esc(flag.message)}</span>
+            <span><span class="chip sev">{sev}</span><span class="chip">{esc(flag.code)}</span></span></div>
+            <div class="quote">{esc(evidence)}</div></div>""")
 
     with t_find:
         if not audit.findings:
@@ -223,7 +255,12 @@ with tab_audit:
         else:
             try:
                 with st.spinner(f"RUNNING {mode.upper()} PIPELINE…"):
-                    st.session_state.result = pipeline.run(text, file_bytes, mime, mode=mode)
+                    result = pipeline.run(text, file_bytes, mime, mode=mode)
+                ledger_row = ledger_fields(result)
+                history = st.session_state.setdefault("audit_history", [])
+                st.session_state.ledger_flags = validate_invoice(ledger_row, text, history, known_vendors())
+                history.append(ledger_row)
+                st.session_state.result = result
             except ClientError as e:
                 st.session_state.pop("result", None)
                 show_api_error(e)

@@ -1,10 +1,23 @@
-"""Evaluation metrics over the labeled dataset in evals/dataset.jsonl."""
+"""Evaluation helpers.
 
+Two evaluators share this module:
+  * `load_dataset` / `evaluate`: field accuracy on a private 30–50 document corpus
+    (used by evaluate.py and benchmark.py). Inputs are JSON Lines; no scores are fabricated.
+  * `load_labeled_cases` / `score_case` / `summarize`: end-to-end audit scoring (risk tier,
+    fields, policy citations) on the bundled evals/dataset.jsonl.
+"""
 from __future__ import annotations
 
 import json
+import re
+from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Any
+
+from invoice_intelligence.analysis import FIELDS
 
 from .config import PACKAGE_DIR
 from .schemas import PipelineResult
@@ -12,7 +25,61 @@ from .schemas import PipelineResult
 DATASET_PATH = PACKAGE_DIR.parent / "evals" / "dataset.jsonl"
 
 
-def load_dataset(path: Path = DATASET_PATH) -> list[dict]:
+# --- Private corpus: per-field accuracy ------------------------------------------------
+
+def load_dataset(path: str | Path) -> list[dict[str, Any]]:
+    rows = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if not 30 <= len(rows) <= 50:
+        raise ValueError(f"Evaluation set must contain 30–50 documents; found {len(rows)}.")
+    ids = set()
+    for row in rows:
+        if not row.get("doc_id") or row["doc_id"] in ids or not row.get("document_text") or not isinstance(row.get("ground_truth"), dict):
+            raise ValueError("Each row needs a unique doc_id, document_text, and ground_truth object.")
+        fields = row.get("fields", list(FIELDS))
+        if not fields or not set(fields).issubset(FIELDS) or not set(FIELDS).issubset(row["ground_truth"]):
+            raise ValueError("Each row must provide ground truth for every schema field; use null when absent.")
+        ids.add(row["doc_id"])
+    return rows
+
+
+def _normalize(field: str, value: Any) -> Any:
+    if value is None or value == "":
+        return None
+    if field in {"subtotal", "tax", "total"}:
+        try:
+            return Decimal(str(value).replace(",", "").replace("$", "")).quantize(Decimal("0.01"))
+        except InvalidOperation:
+            return str(value).strip().casefold()
+    if isinstance(value, str):
+        return re.sub(r"\s+", " ", value).strip().casefold()
+    return value
+
+
+def evaluate(rows: list[dict[str, Any]], extract: Callable[[str], dict[str, Any]]) -> dict[str, Any]:
+    counts = defaultdict(lambda: {"correct": 0, "evaluated": 0})
+    details = []
+    for row in rows:
+        predicted = extract(row["document_text"])
+        fields = row.get("fields", list(FIELDS))
+        record = {"doc_id": row["doc_id"], "fields": {}}
+        for field_name in fields:
+            expected, actual = row["ground_truth"].get(field_name), predicted.get(field_name)
+            correct = _normalize(field_name, expected) == _normalize(field_name, actual)
+            counts[field_name]["evaluated"] += 1
+            counts[field_name]["correct"] += int(correct)
+            record["fields"][field_name] = {"expected": expected, "predicted": actual, "correct": correct}
+        details.append(record)
+    metrics = {key: {**value, "accuracy": value["correct"] / value["evaluated"] if value["evaluated"] else None}
+               for key, value in counts.items()}
+    total_correct = sum(x["correct"] for x in counts.values())
+    total = sum(x["evaluated"] for x in counts.values())
+    return {"status": "measured", "document_count": len(rows), "overall_field_accuracy": total_correct / total if total else None,
+            "fields": metrics, "documents": details}
+
+
+# --- Bundled labeled cases: end-to-end audit scoring ------------------------------------
+
+def load_labeled_cases(path: Path = DATASET_PATH) -> list[dict]:
     with open(path, encoding="utf-8") as fh:
         return [json.loads(line) for line in fh if line.strip()]
 

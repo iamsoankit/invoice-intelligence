@@ -14,7 +14,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from invoice_intelligence.config import get_api_key
-from invoice_intelligence.evaluation import load_dataset
+from invoice_intelligence.evaluation import load_labeled_cases
 from invoice_intelligence.pipeline import InvoicePipeline
 
 
@@ -22,7 +22,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("path", nargs="?", type=Path, help="Invoice file (.txt, .pdf, .png, .jpg)")
-    source.add_argument("--sample", choices=[c["id"] for c in load_dataset()])
+    source.add_argument("--sample", choices=[c["id"] for c in load_labeled_cases()])
     parser.add_argument("--live", action="store_true", help="Use Gemini instead of the offline engine.")
     args = parser.parse_args()
 
@@ -38,7 +38,7 @@ def main() -> int:
 
     text, file_bytes, mime = "", None, None
     if args.sample:
-        text = next(c["document"] for c in load_dataset() if c["id"] == args.sample)
+        text = next(c["document"] for c in load_labeled_cases() if c["id"] == args.sample)
     elif args.path.suffix.lower() in {".txt", ".md", ""}:
         text = args.path.read_text(encoding="utf-8")
     else:

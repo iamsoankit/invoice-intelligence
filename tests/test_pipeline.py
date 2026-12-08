@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from invoice_intelligence.analysis import extract_risk_tier, json_to_csv
-from invoice_intelligence.evaluation import load_dataset, score_case, summarize
+from invoice_intelligence.evaluation import load_labeled_cases, score_case, summarize
 from invoice_intelligence.pipeline import InvoicePipeline
 from invoice_intelligence.retrieval import (
     BM25Retriever,
@@ -23,7 +23,7 @@ from invoice_intelligence.schemas import (
 )
 
 CHUNKS = load_policy_chunks()
-CASES = {c["id"]: c for c in load_dataset()}
+CASES = {c["id"]: c for c in load_labeled_cases()}
 
 
 # --- Fakes ------------------------------------------------------------------------

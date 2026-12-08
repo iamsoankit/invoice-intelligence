@@ -46,7 +46,11 @@ echo "GOOGLE_API_KEY=your_gemini_api_key_here" > .env   # only needed for live m
 streamlit run app.py
 ```
 
-Optional overrides: `GEMINI_MODEL` (default `gemini-3.6-flash`), `GEMINI_EMBEDDING_MODEL` (default `gemini-embedding-2`), `GEMINI_EMBEDDING_DIM` (default `768`).
+Optional overrides: `GEMINI_MODEL` (default `gemini-3.6-flash`), `GEMINI_EMBEDDING_MODEL` (default `gemini-embedding-2`), `GEMINI_EMBEDDING_DIM` (default `768`). Set `KNOWN_VENDORS` (comma-separated) to turn on the unknown-vendor check in the **Ledger checks** tab. That tab also flags total mismatches, non-ISO dates, and vendor + invoice-number pairs already audited in the current session.
+
+### Vercel (static UI + serverless API)
+
+`public/index.html` is a static interface and `api/audit.py` is a Python Function, wired up by `vercel.json` and `[tool.vercel]` in `pyproject.toml`. Connect the repository to a Vercel project with the repository root as the project root. Gemini is disabled by default on this public endpoint. To enable it, set both `ENABLE_PUBLIC_GEMINI=true` and `GOOGLE_API_KEY` in the Vercel project environment, and only do so when the key has suitable usage limits, because the endpoint has no per-user rate limiter. Without them the API runs in demo mode with no key.
 
 ## CLI
 
@@ -63,6 +67,18 @@ python -m evals.run_eval --mode live     # Gemini pipeline (spends tokens)
 ```
 
 `evals/dataset.jsonl` holds labeled invoices covering BEC bank-change fraud, offshore remittance, missing W-9, prompt injection, duplicates, and clean invoices. Each case has an expected tier, the policy IDs it should cite, and ground-truth fields. The offline rules were written alongside this set, so their 100% score is a regression baseline rather than a generalisation claim. Add harder and real-world cases to measure the live pipeline honestly. The eval also runs from the app's **Evals** tab. Add `--output report.json` to save a per-case report.
+
+### Private corpus and Gemini vs Ollama benchmark
+
+To measure extraction accuracy on real invoices, keep a 30–50 document, human-adjudicated JSONL corpus **outside Git**. The row contract is in [`data/evaluation/schema.json`](data/evaluation/schema.json) and preparation guidance in [`data/evaluation/README.md`](data/evaluation/README.md).
+
+```bash
+python evaluate.py /private/path/eval.jsonl --provider gemini --output /private/path/gemini-eval.json
+python evaluate.py /private/path/eval.jsonl --provider ollama --output /private/path/ollama-eval.json
+python benchmark.py /private/path/eval.jsonl --output /private/path/benchmark-results.json
+```
+
+The benchmark reports per-field accuracy, latency, and cost for both providers. Gemini cost is only calculated when `GEMINI_INPUT_USD_PER_MILLION_TOKENS` and `GEMINI_OUTPUT_USD_PER_MILLION_TOKENS` are set, and Ollama uses `OLLAMA_MODEL` / `OLLAMA_BASE_URL`. No corpus or benchmark results are committed, so those figures are still pending. Result files may contain invoice data, so keep them private.
 
 ## CI workflows
 

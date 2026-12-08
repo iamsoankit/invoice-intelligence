@@ -13,7 +13,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from invoice_intelligence.config import get_api_key
-from invoice_intelligence.evaluation import load_dataset, score_case, summarize
+from invoice_intelligence.evaluation import load_labeled_cases, score_case, summarize
 from invoice_intelligence.pipeline import InvoicePipeline
 
 
@@ -40,7 +40,7 @@ def main() -> int:
 
     pipeline = InvoicePipeline(client=client, top_k=args.top_k)
     scores = []
-    for case in load_dataset():
+    for case in load_labeled_cases():
         result = pipeline.run(case["document"], mode=args.mode)
         scores.append(score_case(case, result))
 

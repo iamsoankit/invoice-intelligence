@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Invoice Intelligence evaluation example row",
+  "type": "object",
+  "required": ["doc_id", "document_text", "ground_truth"],
+  "properties": {
+    "doc_id": {"type": "string", "minLength": 1},
+    "document_text": {"type": "string", "minLength": 1},
+    "fields": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"enum": ["vendor_name", "invoice_number", "invoice_date", "due_date", "currency", "subtotal", "tax", "total", "payment_terms"]}
+    },
+    "ground_truth": {
+      "type": "object",
+      "required": ["vendor_name", "invoice_number", "invoice_date", "due_date", "currency", "subtotal", "tax", "total", "payment_terms"],
+      "properties": {
+        "vendor_name": {"type": ["string", "null"]},
+        "invoice_number": {"type": ["string", "null"]},
+        "invoice_date": {"type": ["string", "null"], "format": "date"},
+        "due_date": {"type": ["string", "null"], "format": "date"},
+        "currency": {"type": ["string", "null"]},
+        "subtotal": {"type": ["number", "null"]},
+        "tax": {"type": ["number", "null"]},
+        "total": {"type": ["number", "null"]},
+        "payment_terms": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
