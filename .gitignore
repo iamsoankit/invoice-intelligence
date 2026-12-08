@@ -1,7 +1,11 @@
 venv/
+.venv/
 .env
 __pycache__/
 .DS_Store
+.cache/
+.pytest_cache/
+reports/
 data/evaluation/*.jsonl
 evaluation-results*.json
 benchmark-results*.json

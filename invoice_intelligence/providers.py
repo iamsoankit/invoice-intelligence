@@ -1,5 +1,6 @@
 """Small provider adapters shared by the app, evaluation, and benchmark tools."""
 from __future__ import annotations
+
 import json
 import os
 import re
@@ -16,7 +17,7 @@ def parse_json_object(text: str) -> dict[str, Any]:
     except json.JSONDecodeError:
         start, end = cleaned.find("{"), cleaned.rfind("}")
         if start < 0 or end <= start:
-            raise ValueError("Model response did not contain a JSON object.")
+            raise ValueError("Model response did not contain a JSON object.") from None
         result = json.loads(cleaned[start:end + 1])
     if not isinstance(result, dict):
         raise ValueError("Model response must be a JSON object.")

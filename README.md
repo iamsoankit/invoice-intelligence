@@ -1,80 +1,99 @@
 # Invoice Intelligence ⚡
 
-An invoice extraction and risk review demo with a static web interface and a Python serverless API, designed for Vercel. The workflow separates model extraction from deterministic checks and records each step so results can be inspected and benchmarked. `app.py` remains available as a local Streamlit development interface.
+An AI accounts-payable auditor built on **Google Gemini**. It reads invoices (text, PDF or image), extracts them into a typed schema, retrieves the relevant company policies with **hybrid RAG**, and produces a **policy-cited** risk audit. Deterministic guardrails sit under the LLM, and a **labeled eval harness** measures the whole pipeline.
 
-The static interface remains available between visits; API functions start on demand and may have a cold start after inactivity. This avoids Streamlit Community Cloud's sleeping-app screen. The web demo supports Gemini (server-side key) and deterministic demo mode. Ollama/Qwen remains available to the local benchmark runner; a local Ollama server is not reachable from a hosted function by default.
+## Architecture
 
-## Current evaluation status
+```
+            ┌────────────┐   ┌─────────────┐   ┌──────────────────┐   ┌──────────────┐
+ invoice ─▶ │ 1 EXTRACTOR│─▶ │ 2 GUARDRAILS│─▶ │ 3 RETRIEVER (RAG)│─▶ │ 4 AUDITOR    │─▶ audit
+ txt/pdf/img│ Gemini +   │   │ regex rules │   │ BM25 + Gemini    │   │ Gemini +     │   + citations
+            │ Pydantic   │   │ fraud / BEC │   │ embeddings, RRF  │   │ RiskAudit    │   + trace
+            │ schema     │   │ / injection │   │ fusion, cached   │   │ schema       │
+            └────────────┘   └─────────────┘   └──────────────────┘   └──────────────┘
+                                    └──────── risk floor: LLM can't downgrade a rule hit ───────┘
+```
 
-No adjudicated 30–50 invoice corpus or model benchmark is committed. Accuracy, latency, and cost figures are therefore **pending**; this README reports no model scores as measured facts.
+| Concept | Where |
+|---|---|
+| Structured output (`response_schema` = Pydantic models) | `invoice_intelligence/schemas.py`, `llm.py` |
+| Multimodal extraction (PDF / image via `Part.from_bytes`) | `llm.py` |
+| RAG: chunking, BM25, dense embeddings (`gemini-embedding-2`), Reciprocal Rank Fusion, on-disk index cache | `retrieval.py`, `knowledge_base/` |
+| Grounding: auditor must cite retrieved policy IDs; hallucinated citations are stripped | `llm.py` |
+| Prompt-injection defence: untrusted-data delimiters + detection rule `SEC-01` | `llm.py`, `rules.py` |
+| Guardrails as a risk floor under the LLM | `rules.py` (`merge_audits`) |
+| Observability: per-step latency and token usage | `pipeline.py` → UI "Pipeline trace" tab |
+| Evaluation: tier accuracy, field accuracy, citation precision/recall | `evaluation.py`, `evals/` |
 
-| Model | Documents | Per-field accuracy | Mean latency / document | Cost / document | Status |
-| --- | ---: | --- | --- | --- | --- |
-| Gemini (`GEMINI_MODEL`) | Pending | Pending | Pending | Pending rate configuration and run | Not run: labeled corpus required |
-| Ollama (`OLLAMA_MODEL`) | Pending | Pending | Pending | Local cost not configured | Not run: labeled corpus and local model required |
+## App tabs
 
-Once a verified corpus is available, keep it outside Git and produce reports with the commands below. Results are run-specific artifacts, not checked-in benchmark claims.
+* **Audit**: one invoice (paste, load a test case, or upload PDF/image). You get a pay / review / hold verdict, findings with evidence quotes and policy citations, the extracted JSON, retrieved policies, and a per-step trace.
+* **Batch**: audit many invoices at once into a payment queue, with risk-distribution and most-violated-policy charts and a CSV export.
+* **Policy Q&A**: RAG over the policy knowledge base. Every answer cites policy IDs and says when the policy doesn't cover the question.
+* **Evals**: run the labeled eval set in the current mode.
+* **Architecture**: pipeline diagram, a map from each concept to its file, and a knowledge-base browser.
 
-## Workflow and risk controls
+## Modes
 
-1. **Extract:** Gemini or local demo rules return the same invoice JSON schema in the web app; the CLI benchmark supports Gemini and local Ollama/Qwen.
-2. **Validate:** Local checks compare subtotal + tax to total (±$0.02), validate ISO dates, find repeated vendor/invoice-number pairs in the current app session, flag vendors outside optional `KNOWN_VENDORS`, and detect payment-instruction change language.
-3. **Explain:** Each deterministic flag is shown with severity and evidence. Step logs record status, elapsed milliseconds, field/flag counts, and explanation counts.
-
-Validation rules are review aids, not payment authorization. Duplicate history in the web UI is held in browser `sessionStorage` and sent to the API for checks; the Streamlit UI keeps an in-memory session list. Neither is a persistent ledger. Configure `KNOWN_VENDORS` as a comma-separated baseline to enable the unusual-vendor check.
+* **Offline**: heuristic extractor, BM25 and a rule engine. Deterministic, free, no API key. It is also the eval baseline.
+* **Live**: Gemini structured extraction (text, PDF, image), hybrid retrieval and an LLM auditor merged with the guardrails.
 
 ## Setup
 
-### Vercel
-
-Connect this GitHub repository to a Vercel project with the repository root as the project root. Vercel serves `public/index.html` as the static interface and builds `api/audit.py` as a Python Function. Gemini is disabled by default. To enable public Gemini requests, explicitly set `ENABLE_PUBLIC_GEMINI=true` and `GOOGLE_API_KEY` in Vercel project environment variables; optionally set `GEMINI_MODEL` and `KNOWN_VENDORS`. Because the endpoint is public and does not have a durable per-user rate limiter, only enable this when the provider key has suitable usage limits. No model key is required for demo mode. `.python-version` selects Python 3.12, and `vercel.json` sets the API maximum duration to 60 seconds.
-
-### Local Streamlit interface
-
 ```bash
-python -m venv .venv
-source .venv/bin/activate
 pip install -r requirements.txt
+echo "GOOGLE_API_KEY=your_gemini_api_key_here" > .env   # only needed for live mode
 streamlit run app.py
 ```
 
-Demo mode uses local rule-based extraction for the bundled examples. Set `GOOGLE_API_KEY` and optionally `GEMINI_MODEL` in the environment for local Gemini mode; never commit keys. For local inference benchmarks, install and start Ollama separately, pull a model such as `qwen2.5:7b`, then set `OLLAMA_MODEL` and optionally `OLLAMA_BASE_URL`.
+Optional overrides: `GEMINI_MODEL` (default `gemini-3.6-flash`), `GEMINI_EMBEDDING_MODEL` (default `gemini-embedding-2`), `GEMINI_EMBEDDING_DIM` (default `768`). Set `KNOWN_VENDORS` (comma-separated) to turn on the unknown-vendor check in the **Ledger checks** tab. That tab also flags total mismatches, non-ISO dates, and vendor + invoice-number pairs already audited in the current session.
 
-## Evaluation dataset and accuracy
+### Vercel (static UI + serverless API)
 
-The JSONL row contract is in [`data/evaluation/schema.json`](data/evaluation/schema.json); dataset preparation guidance is in [`data/evaluation/README.md`](data/evaluation/README.md). The evaluation command requires 30–50 unique documents, compares normalized exact field values, and writes per-field accuracy plus document predictions.
+`public/index.html` is a static interface and `api/audit.py` is a Python Function, wired up by `vercel.json` and `[tool.vercel]` in `pyproject.toml`. Connect the repository to a Vercel project with the repository root as the project root. Gemini is disabled by default on this public endpoint. To enable it, set both `ENABLE_PUBLIC_GEMINI=true` and `GOOGLE_API_KEY` in the Vercel project environment, and only do so when the key has suitable usage limits, because the endpoint has no per-user rate limiter. Without them the API runs in demo mode with no key.
+
+## CLI
+
+```bash
+python main.py --sample bec-routing-sms          # offline
+python main.py invoice.pdf --live                 # multimodal, needs API key
+```
+
+## Evaluation
+
+```bash
+python -m evals.run_eval                 # offline baseline
+python -m evals.run_eval --mode live     # Gemini pipeline (spends tokens)
+```
+
+`evals/dataset.jsonl` holds labeled invoices covering BEC bank-change fraud, offshore remittance, missing W-9, prompt injection, duplicates, and clean invoices. Each case has an expected tier, the policy IDs it should cite, and ground-truth fields. The offline rules were written alongside this set, so their 100% score is a regression baseline rather than a generalisation claim. Add harder and real-world cases to measure the live pipeline honestly. The eval also runs from the app's **Evals** tab. Add `--output report.json` to save a per-case report.
+
+### Private corpus and Gemini vs Ollama benchmark
+
+To measure extraction accuracy on real invoices, keep a 30–50 document, human-adjudicated JSONL corpus **outside Git**. The row contract is in [`data/evaluation/schema.json`](data/evaluation/schema.json) and preparation guidance in [`data/evaluation/README.md`](data/evaluation/README.md).
 
 ```bash
 python evaluate.py /private/path/eval.jsonl --provider gemini --output /private/path/gemini-eval.json
 python evaluate.py /private/path/eval.jsonl --provider ollama --output /private/path/ollama-eval.json
-```
-
-Null fields are scored as correct only when the ground truth is also null. Monetary values are normalized to cents; strings are case- and whitespace-normalized. Protect input and output files because they may contain invoice information.
-
-## Paired inference benchmark
-
-Run both adapters against the same labeled corpus:
-
-```bash
 python benchmark.py /private/path/eval.jsonl --output /private/path/benchmark-results.json
 ```
 
-The report includes success/failure counts, mean and per-document latency, field accuracy, estimated total cost, and estimated cost per document. Gemini cost is calculated only when both `GEMINI_INPUT_USD_PER_MILLION_TOKENS` and `GEMINI_OUTPUT_USD_PER_MILLION_TOKENS` are set. Ollama cost is unknown unless both corresponding `OLLAMA_*_USD_PER_MILLION_TOKENS` rates are set; local inference is not assumed free. Missing API keys or an unavailable Ollama server are reported as skipped, without stopping the other provider.
+The benchmark reports per-field accuracy, latency, and cost for both providers. Gemini cost is only calculated when `GEMINI_INPUT_USD_PER_MILLION_TOKENS` and `GEMINI_OUTPUT_USD_PER_MILLION_TOKENS` are set, and Ollama uses `OLLAMA_MODEL` / `OLLAMA_BASE_URL`. No corpus or benchmark results are committed, so those figures are still pending. Result files may contain invoice data, so keep them private.
 
-## Project layout
+## CI workflows
 
-| Path | Purpose |
-| --- | --- |
-| `app.py` | Streamlit interface and demo/live orchestration |
-| `invoice_intelligence/analysis.py` | Validation rules, risk flags, structured step logs |
-| `invoice_intelligence/providers.py` | Gemini and Ollama/Qwen adapters and JSON parsing |
-| `invoice_intelligence/evaluation.py` | Dataset validation and exact-match field metrics |
-| `evaluate.py`, `benchmark.py` | Reproducible evaluation and paired timing/cost runs |
-| `tests/` | Local unit checks; synthetic inputs only |
+* `ci.yml` (every PR and push to `main`): `ruff` lint, `pytest`, and the offline eval as a regression gate. The eval report is uploaded as an artifact.
+* `live-eval.yml` (manual or weekly): runs the eval against the real Gemini API and posts a scorecard to the job summary. It needs a `GOOGLE_API_KEY` repository secret and skips cleanly without one.
 
-## Checks
+## Tests
 
 ```bash
-python -m unittest discover -s tests -v
-python -m compileall -q app.py invoice_intelligence evaluate.py benchmark.py
+pip install -r requirements-dev.txt
+pytest -q
 ```
+
+Tests cover retrieval, guardrails, the risk floor, and the live pipeline against a mocked Gemini client. The mock checks schema-constrained requests, citation filtering and token accounting, and needs no API key. CI runs lint, the tests, and an offline eval regression gate.
+
+## Extending the knowledge base
+
+Add `## [ID] Title` sections to any markdown file in `invoice_intelligence/knowledge_base/`. Each section becomes one retrievable chunk, and the embedding index rebuilds automatically for changed chunks.

@@ -1,2 +1,24 @@
 [tool.vercel]
 entrypoint = "api.audit:handler"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+extend-exclude = [".venv", "venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["UP042"]
+
+[tool.ruff.lint.per-file-ignores]
+# api/audit.py must extend sys.path before importing the package on Vercel.
+"api/audit.py" = ["E402"]
+"benchmark.py" = ["E501"]
+"invoice_intelligence/analysis.py" = ["E501"]
+"invoice_intelligence/demo.py" = ["E501"]
+"invoice_intelligence/providers.py" = ["E501"]
+"tests/test_validation_api.py" = ["E501"]
